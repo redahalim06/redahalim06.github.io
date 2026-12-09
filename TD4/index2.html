@@ -26,19 +26,20 @@
         const infoDiv = document.getElementById('info');
 
         // ---------- 1. Les objets géolocalisés ----------
-        // largeur / hauteur en mètres (adaptées aux proportions de chaque logo)
+        // largeur / hauteur : seulement les proportions du logo
         const lieux = [
-            { nom: "La Poste",  lat: 43.618839845848946, lon: 7.07571836462941,   image: "s/laposte.png",  largeur: 60, hauteur: 46 },
-            { nom: "Basic-Fit", lat: 43.61541283406249,  lon: 7.0745281144999925, image: "s/basicfit.png", largeur: 80, hauteur: 42 },
-            { nom: "MaisonDeLucia", lat: 43.62098143176245,  lon: 7.066194829357953, image: "s/lucia.png", largeur: 80, hauteur: 42 },
-            { nom: "babinski", lat: 43.62382846480184,  lon: 7.070564466321276, image: "s/babinski.png", largeur: 80, hauteur: 42 }
+            { nom: "La Poste",      lat: 43.618839845848946, lon: 7.07571836462941,   image: "s/laposte.png",  largeur: 60, hauteur: 46 },
+            { nom: "Basic-Fit",     lat: 43.61541283406249,  lon: 7.0745281144999925, image: "s/basicfit.png", largeur: 80, hauteur: 42 },
+            { nom: "MaisonDeLucia", lat: 43.62098143176245,  lon: 7.066194829357953,  image: "s/lucia.png",    largeur: 80, hauteur: 42 },
+            { nom: "Babinski",      lat: 43.62382846480184,  lon: 7.070564466321276,  image: "s/babinski.png", largeur: 80, hauteur: 42 }
         ];
         const objets = [];
 
         // ---------- 2. Variables globales ----------
-        let position = null;
-        let cap = 0;
-        let capLisse = 0;
+        let position = null;     // position GPS du téléphone
+        let cap = 0;             // cap brut de la boussole
+        let capLisse = 0;        // cap lissé
+        let lieuChoisi = null;   // index du logo touché
 
         // ---------- 3. Scène three.js ----------
         const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('canvas'), alpha: true, antialias: true });
@@ -51,7 +52,6 @@
         for (const lieu of lieux) {
             const texture = chargeur.load(lieu.image);
             const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture }));
-            sprite.scale.set(lieu.largeur, lieu.hauteur, 1);
             sprite.visible = false; // caché tant qu'on n'a pas le GPS
             scene.add(sprite);
             objets.push(sprite);
@@ -105,7 +105,23 @@
             cap = calculerCap(event.alpha, event.beta, event.gamma);
         }, true);
 
-        // ---------- 8. Boucle de rendu ----------
+        // ---------- 8. Interaction : toucher un logo ----------
+        const raycaster = new THREE.Raycaster();
+        const pointeur = new THREE.Vector2();
+
+        window.addEventListener('click', (event) => {
+            // position du doigt convertie en coordonnées -1 / +1
+            pointeur.x = (event.clientX / window.innerWidth) * 2 - 1;
+            pointeur.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            // on lance un "rayon" depuis la caméra vers le point touché
+            raycaster.setFromCamera(pointeur, camera);
+            const touches = raycaster.intersectObjects(objets);
+
+            lieuChoisi = touches.length > 0 ? objets.indexOf(touches[0].object) : null;
+        });
+
+        // ---------- 9. Boucle de rendu ----------
         const animer = () => {
             requestAnimationFrame(animer);
 
@@ -118,18 +134,25 @@
             // three.js : rotation positive = sens anti-horaire, donc on met -cap
             camera.rotation.y = -THREE.MathUtils.degToRad(capLisse);
 
-            infoDiv.textContent = position
-                ? `Cap : ${capLisse.toFixed(0)}° | GPS ±${position.precision.toFixed(0)} m`
-                : "En attente du GPS...";
-
             // Chaque logo garde la même taille apparente, quelle que soit sa distance
             objets.forEach((sprite, i) => {
                 const distance = Math.hypot(sprite.position.x, sprite.position.z);
-                const hauteur = distance * 0.15;                       // 0.15 = taille à l'écran
-                const ratio = lieux[i].largeur / lieux[i].hauteur;     // garde les proportions du logo
+                const hauteur = distance * 0.15;                    // 0.15 = taille à l'écran
+                const ratio = lieux[i].largeur / lieux[i].hauteur;  // garde les proportions du logo
                 sprite.scale.set(hauteur * ratio, hauteur, 1);
-                sprite.position.y = distance * 0.1;                    // flotte un peu au-dessus de l'horizon
+                sprite.position.y = distance * 0.1;                 // flotte au-dessus de l'horizon
             });
+
+            // Texte d'info
+            if (!position) {
+                infoDiv.textContent = "En attente du GPS...";
+            } else if (lieuChoisi !== null) {
+                const p = objets[lieuChoisi].position;
+                const distance = Math.hypot(p.x, p.z);
+                infoDiv.textContent = `${lieux[lieuChoisi].nom} : ${distance.toFixed(0)} m`;
+            } else {
+                infoDiv.textContent = `Cap : ${capLisse.toFixed(0)}° | GPS ±${position.precision.toFixed(0)} m`;
+            }
 
             renderer.render(scene, camera);
         };
