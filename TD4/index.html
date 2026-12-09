@@ -2,12 +2,13 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Babylon.js - AR Géolocalisée (Correction Finale)</title>
+    <title>AR géolocalisée</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
     <style>
         html, body { overflow: hidden; width: 100%; height: 100%; margin: 0; padding: 0; }
         #renderCanvas { width: 100%; height: 100%; touch-action: none; }
-        #info { position: absolute; bottom: 10px; left: 10px; color: white; background-color: rgba(0,0,0,0.7); padding: 10px; border-radius: 5px; font-family: sans-serif; font-size: 14px; }
+        #info { position: absolute; bottom: 10px; left: 10px; color: white; background: rgba(0,0,0,0.7);
+                padding: 10px; border-radius: 5px; font-family: sans-serif; font-size: 14px; }
     </style>
     <script src="https://cdn.babylonjs.com/babylon.js"></script>
 </head>
@@ -20,108 +21,120 @@
         const engine = new BABYLON.Engine(canvas, true);
         const infoDiv = document.getElementById('info');
 
-        // --- Paramètres de la scène ---
-        const distance = 10;
-        const cubeSize = 1;
-        const smoothingFactor = 0.05;
+        // ---------- 1. Les objets géolocalisés ----------
+        // TODO : remplace par des coordonnées proches de toi (clic droit sur Google Maps > copier les coordonnées)
+        const lieux = [
+            { nom: "Point 1", lat: 43.618839845848946, lon: 7.07571836462941,   couleur: BABYLON.Color3.Red() },
+            { nom: "Point 2", lat: 43.61541283406249,  lon: 7.0745281144999925, couleur: BABYLON.Color3.Green() }
+        ];
+        const meshes = [];
 
-        // Variables pour le lissage de l'orientation
-        let targetAngleY = 0;
-        let smoothedAngleY = 0;
+        // ---------- 2. Variables globales ----------
+        let position = null;     // position GPS du téléphone
+        let cap = 0;             // cap brut de la boussole
+        let capLisse = 0;        // cap lissé
 
+        // ---------- 3. Conversion GPS -> mètres ----------
+        // x = est (m), z = nord (m), par rapport à l'utilisateur
+        const versMetres = (lat, lon) => {
+            const x = (lon - position.lon) * 111320 * Math.cos(position.lat * Math.PI / 180);
+            const z = (lat - position.lat) * 110540;
+            return { x, z };
+        };
+
+        // ---------- 4. Scène ----------
         const createScene = () => {
             const scene = new BABYLON.Scene(engine);
-            const light = new BABYLON.HemisphericLight("light", new BABYLON.Vector3(0, 1, 0), scene);
-            const camera = new BABYLON.FreeCamera("camera", new BABYLON.Vector3(0, 0, 0), scene);
-            
-            // Placement fixe des cubes
-            const cubeNorth = BABYLON.MeshBuilder.CreateBox("Nord", { size: cubeSize }, scene);
-            cubeNorth.position = new BABYLON.Vector3(0, 0, distance);
-            cubeNorth.material = new BABYLON.StandardMaterial("matN", scene);
-            cubeNorth.material.emissiveColor = BABYLON.Color3.Red();
+            new BABYLON.HemisphericLight("light", new BABYLON.Vector3(0, 1, 0), scene);
+            new BABYLON.FreeCamera("camera", new BABYLON.Vector3(0, 0, 0), scene);
 
-            const cubeEast = BABYLON.MeshBuilder.CreateBox("Est", { size: cubeSize }, scene);
-            cubeEast.position = new BABYLON.Vector3(distance, 0, 0);
-            cubeEast.material = new BABYLON.StandardMaterial("matE", scene);
-            cubeEast.material.emissiveColor = BABYLON.Color3.Green();
-
-            const cubeSouth = BABYLON.MeshBuilder.CreateBox("Sud", { size: cubeSize }, scene);
-            cubeSouth.position = new BABYLON.Vector3(0, 0, -distance);
-            cubeSouth.material = new BABYLON.StandardMaterial("matS", scene);
-            cubeSouth.material.emissiveColor = BABYLON.Color3.Blue();
-
-            const cubeWest = BABYLON.MeshBuilder.CreateBox("Ouest", { size: cubeSize }, scene);
-            cubeWest.position = new BABYLON.Vector3(-distance, 0, 0);
-            cubeWest.material = new BABYLON.StandardMaterial("matW", scene);
-            cubeWest.material.emissiveColor = BABYLON.Color3.Yellow();
-
-            setupARBackground(scene);
-            setupOrientationListener(); 
-
+            for (const lieu of lieux) {
+                const cube = BABYLON.MeshBuilder.CreateBox(lieu.nom, { size: 20 }, scene);
+                cube.material = new BABYLON.StandardMaterial("mat" + lieu.nom, scene);
+                cube.material.emissiveColor = lieu.couleur;
+                cube.isVisible = false; // caché tant qu'on n'a pas le GPS
+                meshes.push(cube);
+            }
             return scene;
         };
 
-        const setupARBackground = (scene) => {
+        // Replace les cubes quand la position GPS change
+        const majObjets = () => {
+            lieux.forEach((lieu, i) => {
+                const p = versMetres(lieu.lat, lieu.lon);
+                meshes[i].position = new BABYLON.Vector3(p.x, 0, p.z);
+                meshes[i].isVisible = true;
+            });
+        };
+
+        // ---------- 5. Caméra du téléphone ----------
+        const demarrerCamera = (scene) => {
             navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
                 .then(stream => {
                     const video = document.createElement('video');
                     video.setAttribute('playsinline', '');
-                    video.setAttribute('autoplay', '');
                     video.srcObject = stream;
                     video.play();
-                    
-                    const background = new BABYLON.Layer("background", null, scene, true);
-                    background.texture = new BABYLON.VideoTexture("video", video, scene, true);
-                }).catch(err => {
-                    infoDiv.innerHTML = "<strong>Erreur:</strong> Caméra inaccessible. Assurez-vous d'utiliser <strong>HTTPS</strong>.";
-                });
+                    const fond = new BABYLON.Layer("fond", null, scene, true);
+                    fond.texture = new BABYLON.VideoTexture("video", video, scene, true);
+                })
+                .catch(() => { infoDiv.textContent = "Caméra inaccessible (HTTPS ?)"; });
         };
 
-        // Cap (0° = nord, sens horaire) de la direction où pointe l'arrière du téléphone
-        const compassHeading = (alpha, beta, gamma) => {
+        // ---------- 6. GPS ----------
+        const demarrerGPS = () => {
+            navigator.geolocation.watchPosition(
+                (pos) => {
+                    position = { lat: pos.coords.latitude, lon: pos.coords.longitude, precision: pos.coords.accuracy };
+                    majObjets();
+                },
+                (err) => { infoDiv.textContent = "GPS : " + err.message; },
+                { enableHighAccuracy: true }
+            );
+        };
+
+        // ---------- 7. Boussole ----------
+        const calculerCap = (alpha, beta, gamma) => {
             const d = Math.PI / 180;
             const a = alpha * d, b = beta * d, g = gamma * d;
-            const cA = Math.cos(a), sA = Math.sin(a);
-            const cB = Math.cos(b), sB = Math.sin(b);
-            const cG = Math.cos(g), sG = Math.sin(g);
-
-            const rA = -cA * sG - sA * sB * cG;
-            const rB = -sA * sG + cA * sB * cG;
-
+            const rA = -Math.cos(a) * Math.sin(g) - Math.sin(a) * Math.sin(b) * Math.cos(g);
+            const rB = -Math.sin(a) * Math.sin(g) + Math.cos(a) * Math.sin(b) * Math.cos(g);
             let h = Math.atan(rA / rB);
             if (rB < 0) h += Math.PI;
             else if (rA < 0) h += 2 * Math.PI;
             return h / d;
         };
 
-        const setupOrientationListener = () => {
+        const demarrerBoussole = () => {
             window.addEventListener("deviceorientationabsolute", (event) => {
                 if (event.alpha === null) return;
-                const heading = compassHeading(event.alpha, event.beta, event.gamma);
-                targetAngleY = heading;
-                infoDiv.textContent = `Cap: ${heading.toFixed(1)}° | beta: ${event.beta.toFixed(0)}°`;
+                cap = calculerCap(event.alpha, event.beta, event.gamma);
             }, true);
         };
 
+        // ---------- 8. Lancement ----------
         const scene = createScene();
-        
+        demarrerCamera(scene);
+        demarrerGPS();
+        demarrerBoussole();
+
         engine.runRenderLoop(() => {
-            let delta = targetAngleY - smoothedAngleY;
-            // Gère le passage de 360° à 0°
-            if (Math.abs(delta) > 180) {
-                delta -= Math.sign(delta) * 360;
-            }
-            
-            smoothedAngleY += delta * smoothingFactor;
-            
-            scene.activeCamera.rotation.y = BABYLON.Tools.ToRadians(smoothedAngleY);
-            
+            // Lissage du cap (en gérant le passage 359° -> 0°)
+            let diff = cap - capLisse;
+            if (diff > 180) diff -= 360;
+            if (diff < -180) diff += 360;
+            capLisse = (capLisse + diff * 0.05 + 360) % 360;
+
+            scene.activeCamera.rotation.y = BABYLON.Tools.ToRadians(capLisse);
+
+            infoDiv.textContent = position
+                ? `Cap : ${capLisse.toFixed(0)}° | GPS ±${position.precision.toFixed(0)} m`
+                : "En attente du GPS...";
+
             scene.render();
         });
 
-        window.addEventListener('resize', () => {
-            engine.resize();
-        });
+        window.addEventListener('resize', () => engine.resize());
     </script>
 </body>
 </html>
