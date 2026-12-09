@@ -122,6 +122,15 @@
                 ? `Cap : ${capLisse.toFixed(0)}° | GPS ±${position.precision.toFixed(0)} m`
                 : "En attente du GPS...";
 
+            // Chaque logo garde la même taille apparente, quelle que soit sa distance
+            objets.forEach((sprite, i) => {
+                const distance = Math.hypot(sprite.position.x, sprite.position.z);
+                const hauteur = distance * 0.15;                       // 0.15 = taille à l'écran
+                const ratio = lieux[i].largeur / lieux[i].hauteur;     // garde les proportions du logo
+                sprite.scale.set(hauteur * ratio, hauteur, 1);
+                sprite.position.y = distance * 0.1;                    // flotte un peu au-dessus de l'horizon
+            });
+
             renderer.render(scene, camera);
         };
         animer();
