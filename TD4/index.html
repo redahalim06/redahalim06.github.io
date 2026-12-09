@@ -77,19 +77,29 @@
                 });
         };
 
+        // Cap (0° = nord, sens horaire) de la direction où pointe l'arrière du téléphone
+        const compassHeading = (alpha, beta, gamma) => {
+            const d = Math.PI / 180;
+            const a = alpha * d, b = beta * d, g = gamma * d;
+            const cA = Math.cos(a), sA = Math.sin(a);
+            const cB = Math.cos(b), sB = Math.sin(b);
+            const cG = Math.cos(g), sG = Math.sin(g);
+
+            const rA = -cA * sG - sA * sB * cG;
+            const rB = -sA * sG + cA * sB * cG;
+
+            let h = Math.atan(rA / rB);
+            if (rB < 0) h += Math.PI;
+            else if (rA < 0) h += 2 * Math.PI;
+            return h / d;
+        };
+
         const setupOrientationListener = () => {
             window.addEventListener("deviceorientationabsolute", (event) => {
-                if (event.alpha !== null) {
-                    // --- CORRECTION FINALE AVEC L'API MODERNE ---
-                    // screen.orientation.angle donne 0°, 90°, 180°, 270°
-                    const screenAngle = screen.orientation.angle || 0;
-                    
-                    // On soustrait l'angle de l'écran pour obtenir le vrai cap
-                    const compensatedAlpha = event.alpha - screenAngle;
-
-                    targetAngleY = -compensatedAlpha;
-                    infoDiv.textContent = `Cap: ${(compensatedAlpha % 360).toFixed(1)}°`;
-                }
+                if (event.alpha === null) return;
+                const heading = compassHeading(event.alpha, event.beta, event.gamma);
+                targetAngleY = heading;
+                infoDiv.textContent = `Cap: ${heading.toFixed(1)}° | beta: ${event.beta.toFixed(0)}°`;
             }, true);
         };
 
