@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>AR géolocalisée - three.js</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+    <style>
+        html, body { overflow: hidden; width: 100%; height: 100%; margin: 0; padding: 0; }
+        #video { position: absolute; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
+        #canvas { position: absolute; width: 100%; height: 100%; z-index: 1; }
+        #info { position: absolute; bottom: 10px; left: 10px; z-index: 2; color: white; background: rgba(0,0,0,0.7);
+                padding: 10px; border-radius: 5px; font-family: sans-serif; font-size: 14px; }
+    </style>
+    <script type="importmap">
+        { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+    </script>
+</head>
+<body>
+    <video id="video" playsinline autoplay muted></video>
+    <canvas id="canvas"></canvas>
+    <div id="info">Initialisation...</div>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        const infoDiv = document.getElementById('info');
+
+        // ---------- 1. Les objets géolocalisés ----------
+        // largeur / hauteur en mètres (adaptées aux proportions de chaque logo)
+        const lieux = [
+            { nom: "La Poste",  lat: 43.618839845848946, lon: 7.07571836462941,   image: "laposte.png",  largeur: 60, hauteur: 46 },
+            { nom: "Basic-Fit", lat: 43.61541283406249,  lon: 7.0745281144999925, image: "basicfit.png", largeur: 80, hauteur: 42 }
+        ];
+        const objets = [];
+
+        // ---------- 2. Variables globales ----------
+        let position = null;
+        let cap = 0;
+        let capLisse = 0;
+
+        // ---------- 3. Scène three.js ----------
+        const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('canvas'), alpha: true, antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 5000);
+
+        const chargeur = new THREE.TextureLoader();
+        for (const lieu of lieux) {
+            const texture = chargeur.load(lieu.image);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture }));
+            sprite.scale.set(lieu.largeur, lieu.hauteur, 1);
+            sprite.visible = false; // caché tant qu'on n'a pas le GPS
+            scene.add(sprite);
+            objets.push(sprite);
+        }
+
+        // ---------- 4. GPS -> mètres ----------
+        // x = est, z = -nord (le nord est en -z dans three.js)
+        const versMetres = (lat, lon) => {
+            const x = (lon - position.lon) * 111320 * Math.cos(position.lat * Math.PI / 180);
+            const z = -(lat - position.lat) * 110540;
+            return { x, z };
+        };
+
+        const majObjets = () => {
+            lieux.forEach((lieu, i) => {
+                const p = versMetres(lieu.lat, lieu.lon);
+                objets[i].position.set(p.x, 20, p.z);
+                objets[i].visible = true;
+            });
+        };
+
+        // ---------- 5. Caméra du téléphone ----------
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+            .then(stream => { document.getElementById('video').srcObject = stream; })
+            .catch(() => { infoDiv.textContent = "Caméra inaccessible (HTTPS ?)"; });
+
+        // ---------- 6. GPS ----------
+        navigator.geolocation.watchPosition(
+            (pos) => {
+                position = { lat: pos.coords.latitude, lon: pos.coords.longitude, precision: pos.coords.accuracy };
+                majObjets();
+            },
+            (err) => { infoDiv.textContent = "GPS : " + err.message; },
+            { enableHighAccuracy: true }
+        );
+
+        // ---------- 7. Boussole ----------
+        const calculerCap = (alpha, beta, gamma) => {
+            const d = Math.PI / 180;
+            const a = alpha * d, b = beta * d, g = gamma * d;
+            const rA = -Math.cos(a) * Math.sin(g) - Math.sin(a) * Math.sin(b) * Math.cos(g);
+            const rB = -Math.sin(a) * Math.sin(g) + Math.cos(a) * Math.sin(b) * Math.cos(g);
+            let h = Math.atan(rA / rB);
+            if (rB < 0) h += Math.PI;
+            else if (rA < 0) h += 2 * Math.PI;
+            return h / d;
+        };
+
+        window.addEventListener("deviceorientationabsolute", (event) => {
+            if (event.alpha === null) return;
+            cap = calculerCap(event.alpha, event.beta, event.gamma);
+        }, true);
+
+        // ---------- 8. Boucle de rendu ----------
+        const animer = () => {
+            requestAnimationFrame(animer);
+
+            // Lissage du cap (en gérant le passage 359° -> 0°)
+            let diff = cap - capLisse;
+            if (diff > 180) diff -= 360;
+            if (diff < -180) diff += 360;
+            capLisse = (capLisse + diff * 0.05 + 360) % 360;
+
+            // three.js : rotation positive = sens anti-horaire, donc on met -cap
+            camera.rotation.y = -THREE.MathUtils.degToRad(capLisse);
+
+            infoDiv.textContent = position
+                ? `Cap : ${capLisse.toFixed(0)}° | GPS ±${position.precision.toFixed(0)} m`
+                : "En attente du GPS...";
+
+            renderer.render(scene, camera);
+        };
+        animer();
+
+        window.addEventListener('resize', () => {
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+        });
+    </script>
+</body>
+</html>
